@@ -90,8 +90,8 @@ async function generateAssets() {
   console.log('- public/pwa-512x512.png (512x512)');
   console.log('- public/pwa-maskable-512x512.png (512x512 maskable safe zone)');
   console.log('- public/apple-touch-icon.png (180x180)');
-  console.log('- public/screenshot-wide.png (1280x720 temporary)');
-  console.log('- public/screenshot-mobile.png (390x844 temporary)');
+  console.log('- public/screenshot-wide.png (1920x1140 temporary)');
+  console.log('- public/screenshot-mobile.png (1080x2100 temporary)');
 }
 
 generateAssets().catch((err) => {

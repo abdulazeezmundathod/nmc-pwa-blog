@@ -1,6 +1,10 @@
 # NMC PWA Blog (`nmc-pwa-blog`)
 
-An offline-first Progressive Web App (PWA) blog built with **React**, **TypeScript**, **Tailwind CSS**, **Vite**, and **Supabase**. Posts are cached locally in **IndexedDB**, mutations made offline are queued in FIFO order and flushed automatically when connectivity returns, and concurrent edits between local changes and cloud updates are detected with interactive conflict resolution.
+An offline-first Progressive Web App (PWA) blog built with **React**, **TypeScript**, **Tailwind CSS v4**, **Vite**, and **Supabase**. Posts are cached locally in **IndexedDB**, mutations made offline are queued in FIFO order and flushed automatically when connectivity returns, and concurrent edits between local changes and cloud updates are detected with interactive conflict resolution.
+
+- **Live Deployment:** `https://nmc-pwa-blog.abdulazeezmundathod.workers.dev`
+- **Repository:** `https://github.com/abdulazeezmundathod/nmc-pwa-blog`
+- **Release Notes:** See [CHANGELOG.md](./CHANGELOG.md).
 
 ---
 
@@ -9,7 +13,7 @@ An offline-first Progressive Web App (PWA) blog built with **React**, **TypeScri
 - **Offline-First Storage (IndexedDB):** Caches blog posts (`posts_cache`) and persists offline mutations (`sync_queue`) in the `nmc_pwa_blog_offline_db` database.
 - **Automatic & Manual Cloud Sync:** Queues `CREATE_POST`, `UPDATE_POST`, `TOGGLE_FAVORITE`, and `DELETE_POST` actions when offline or when a request fails, pruning redundant/superseded queue entries and replaying them once online.
 - **Conflict Detection & Resolution:** Detects when a post was updated on Supabase after the local base timestamp and lets users choose between keeping the **Cloud** version or **Force Applying** their **Local** changes.
-- **Filtering, Favorites & Search:** Filter posts by category (`All`, `Tech`, `PWA`, `Notes`, `Life`), combine category/search with favorites-only view, inspect active filters with filtered vs. total favorite counts (`matchingFavoriteCount / totalFavoriteCount`), clear filters easily, search across titles, excerpts, and content, expand/collapse full post content, and create, edit, or delete posts.
+- **Filtering, Favorites & Search:** Filter posts by category (`All`, `Tech`, `PWA`, `Notes`, `Life`), combine category/search with favorites-only view, inspect active filters with contextual favorite counts (`matchingFavoriteCount / totalFavoriteCount`), clear filters with one click, search across titles, excerpts, and content, expand/collapse full post content, and create, edit, or delete posts with automatic oldest-first ordering and scroll-to-latest behavior.
 - **Installable PWA with Local HTTPS:** Configured with `vite-plugin-pwa` (Workbox caching with `NetworkOnly` for `*.supabase.co` and `StaleWhileRevalidate` for external images) and `vite-plugin-mkcert` for local HTTPS development.
 - **Automated Testing Suite:** Unit, database, hook-mocked, and component tests powered by **Vitest**, **Testing Library**, and **fake-indexeddb**.
 
@@ -20,6 +24,7 @@ An offline-first Progressive Web App (PWA) blog built with **React**, **TypeScri
 - **Frontend:** React 19, TypeScript, Tailwind CSS v4 (`@tailwindcss/vite`)
 - **Build & Dev Tools:** Vite, `@vitejs/plugin-react`, `@vitejs/devtools`, `vite-plugin-mkcert`, `vite-plugin-pwa`
 - **Backend / Database:** Supabase (`@supabase/supabase-js`) + Browser IndexedDB
+- **Deployment:** Cloudflare Workers Static Assets (`wrangler.jsonc`, Wrangler CLI)
 - **Testing:** Vitest, `@testing-library/react`, `@testing-library/jest-dom`, `@testing-library/user-event`, `jsdom`, `fake-indexeddb`
 - **Code Quality:** Oxlint, Prettier (`npm run format` / `npm run format:check`), TypeScript (`tsc`)
 - **PWA Asset Generation:** `sharp` via `scripts/generate-pwa-icons.mjs`
@@ -28,6 +33,7 @@ An offline-first Progressive Web App (PWA) blog built with **React**, **TypeScri
 
 ## Project Structure
 
+- `wrangler.jsonc` — Cloudflare Workers configuration for static asset deployment and SPA fallback routing.
 - `vite.config.ts` — Vite configuration with React, Tailwind CSS v4, `mkcert`, and `VitePWA` manifest/Workbox settings.
 - `vitest.config.ts` — Vitest configuration with `jsdom` environment, globals, and test setup file.
 - `package.json` — Project metadata, npm scripts, dependencies, and devDependencies.
@@ -50,7 +56,7 @@ An offline-first Progressive Web App (PWA) blog built with **React**, **TypeScri
 
 ## Environment Variables
 
-Create a `.env.local` file in the project root with your Supabase credentials:
+Create a `.env.local` file in the project root (and configure the same variables in Cloudflare Workers build/runtime settings) with your Supabase credentials:
 
 ```env
 VITE_SUPABASE_URL=[https://your-project-ref.supabase.co](https://your-project-ref.supabase.co)
@@ -71,8 +77,8 @@ Ensure the following files exist in the `public/` directory when using the full 
 * `pwa-192x192.png`
 * `pwa-512x512.png`
 * `pwa-maskable-512x512.png`
-* `screenshot-mobile.png` (`390x844`)
-* `screenshot-wide.png` (`1280x720`)
+* `screenshot-mobile.png` (`1080x2101`)
+* `screenshot-wide.png` (`1920x1140`)
 
 ---
 
@@ -84,6 +90,7 @@ npm install
 
 ```
 
+
 2. **Configure environment variables:**
 Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to `.env.local`.
 3. **Generate PWA icons (if needed):**
@@ -92,11 +99,34 @@ npm run icons:pwa
 
 ```
 
+
 4. **Start the development server:**
 ```bash
 npm run dev
 
 ```
+
+
+
+---
+
+## Deployment (Cloudflare Workers)
+
+1. Verify quality checks and tests:
+```bash
+npm run check
+
+```
+
+
+2. Configure `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Cloudflare Workers environment variables.
+3. Build and deploy:
+```bash
+npm run build
+npx wrangler deploy
+
+```
+
 
 
 ---

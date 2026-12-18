@@ -54,13 +54,13 @@ export default defineConfig({
         screenshots: [
           {
             src: '/screenshot-wide.png',
-            sizes: '1280x720',
+            sizes: '1920x1140',
             type: 'image/png',
             form_factor: 'wide',
           },
           {
             src: '/screenshot-mobile.png',
-            sizes: '390x844',
+            sizes: '1080x2101',
             type: 'image/png',
             form_factor: 'narrow',
           },
