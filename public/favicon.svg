@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="100%" height="100%">
+  <defs>
+    <linearGradient id="light-bg-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f8fafc" />
+      <stop offset="100%" stop-color="#e2e8f0" />
+    </linearGradient>
+
+    <linearGradient id="deep-blue-letter" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="55%" stop-color="#0369a1" />
+      <stop offset="100%" stop-color="#0c4a6e" />
+    </linearGradient>
+
+    <linearGradient id="warm-orange-accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#ea580c" />
+    </linearGradient>
+  </defs>
+
+  
+  <rect x="0" y="0" width="1000" height="1000" rx="220" ry="220" fill="url(#light-bg-grad)" />
+
+  
+  <rect x="44" y="44" width="912" height="912" rx="184" ry="184" fill="none" stroke="#cbd5e1" stroke-width="8" />
+
+  
+  <g stroke-linecap="round">
+    <line x1="170" y1="245" x2="540" y2="245" stroke="#0284c7" stroke-width="24" opacity="0.9" />
+    <line x1="595" y1="245" x2="720" y2="245" stroke="#ea580c" stroke-width="24" />
+  </g>
+
+  
+  <path d="M 165 340
+       H 285
+       C 345 340 380 370 380 418
+       C 380 452 360 476 330 486
+       C 368 496 392 524 392 566
+       C 392 622 350 656 282 656
+       H 165
+       C 150 656 140 646 140 631
+       V 365
+       C 140 350 150 340 165 340 Z
+       M 210 398 V 464 H 276 C 304 464 320 450 320 431 C 320 411 304 398 276 398 Z
+       M 210 518 V 598 H 282 C 314 598 332 583 332 558 C 332 533 314 518 282 518 Z" fill="url(#deep-blue-letter)" stroke="#0c4a6e" stroke-width="4" stroke-linejoin="round" />
+
+  
+  <rect x="426" y="336" width="58" height="320" rx="29" fill="url(#deep-blue-letter)" stroke="#0c4a6e" stroke-width="4" />
+
+  
+  <g stroke-width="4">
+    <path d="M 595 432
+         C 542 444 512 486 512 544
+         C 512 602 542 644 595 656
+         C 612 660 622 634 606 626
+         C 578 612 566 584 566 544
+         C 566 504 578 476 606 462
+         C 622 454 612 428 595 432 Z" fill="url(#deep-blue-letter)" stroke="#0c4a6e" />
+    <path d="M 633 432
+         C 686 444 716 486 716 544
+         C 716 602 686 644 633 656
+         C 616 660 606 634 622 626
+         C 650 612 662 584 662 544
+         C 662 504 650 476 622 462
+         C 606 454 616 428 633 432 Z" fill="url(#warm-orange-accent)" stroke="#9a3412" />
+  </g>
+
+  
+  <path d="M 805 432
+       C 748 432 718 474 718 538
+       C 718 602 748 642 802 642
+       C 824 642 842 633 854 618
+       V 652
+       C 854 690 830 712 790 712
+       C 766 712 748 703 736 690
+       C 724 678 704 696 716 712
+       C 736 738 764 752 794 752
+       C 858 752 898 716 898 652
+       V 462
+       C 898 444 854 444 854 462
+       V 472
+       C 842 448 826 432 805 432 Z
+       M 808 478
+       C 838 478 856 502 856 538
+       C 856 574 838 598 808 598
+       C 778 598 762 574 762 538
+       C 762 502 778 478 808 478 Z" fill="url(#deep-blue-letter)" stroke="#0c4a6e" stroke-width="4" stroke-linejoin="round" />
+
+  
+  <circle cx="876" cy="376" r="28" fill="url(#warm-orange-accent)" stroke="#9a3412" stroke-width="4" />
+
+  
+  <line x1="165" y1="742" x2="630" y2="742" stroke="#0284c7" stroke-width="24" stroke-linecap="round" opacity="0.9" />
+</svg>
