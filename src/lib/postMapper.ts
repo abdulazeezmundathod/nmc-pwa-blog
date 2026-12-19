@@ -2,6 +2,8 @@ import type { BlogCategory, BlogPost } from "../types/blog";
 
 export interface PostRow {
   id: string;
+  // Optional until all database queries and fixtures project user_id.
+  user_id?: string | null;
   title: string;
   excerpt: string;
   content: string;
@@ -26,6 +28,7 @@ export function mapRowToPost(row: PostRow): BlogPost {
 
   return {
     id: row.id,
+    userId: row.user_id ?? undefined,
     title: row.title,
     excerpt: row.excerpt,
     content: row.content,

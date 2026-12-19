@@ -1,7 +1,31 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
-import { App } from "./App";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
+
+const authState = vi.hoisted(() => ({
+  user: { id: "test-user-1", email: "test@example.com" } as {
+    id: string;
+    email: string;
+  } | null,
+  loading: false,
+  signOut: vi.fn<() => Promise<void>>(),
+}));
+
+vi.mock("@nmc/nmc-auth/ui", () => ({
+  AuthProvider: ({ children }: { children: unknown }) => children,
+  AuthForms: () => null,
+  useAuth: () => ({
+    user: authState.user,
+    session: null,
+    loading: authState.loading,
+    error: null,
+    signIn: vi.fn(),
+    signUp: vi.fn(),
+    signOut: authState.signOut,
+    resetPassword: vi.fn(),
+    clearError: vi.fn(),
+  }),
+}));
 
 vi.mock("./hooks/useCloudBlogSync", () => ({
   useCloudBlogSync: () => ({
@@ -22,7 +46,17 @@ vi.mock("./hooks/useCloudBlogSync", () => ({
   }),
 }));
 
+import { App } from "./App";
+
 describe("App navigation", () => {
+  beforeEach(() => {
+    authState.user = { id: "test-user-1", email: "test@example.com" };
+    authState.loading = false;
+    authState.signOut = vi
+      .fn<() => Promise<void>>()
+      .mockResolvedValue(undefined);
+  });
+
   it("switches between HomeView and PostEditorView via navbar buttons", () => {
     render(<App />);
 
@@ -38,5 +72,19 @@ describe("App navigation", () => {
     expect(
       screen.queryByRole("heading", { name: /പുതിയ ബ്ലോഗ് പോസ്റ്റ്/i }),
     ).not.toBeInTheDocument();
+  });
+
+  it("blocks unauthenticated post creation and displays the sign-in notice", () => {
+    authState.user = null;
+
+    render(<App />);
+
+    fireEvent.click(screen.getByRole("button", { name: /\+ പുതിയ പോസ്റ്റ്/i }));
+    expect(
+      screen.queryByRole("heading", { name: /പുതിയ ബ്ലോഗ് പോസ്റ്റ്/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Sign in to create, edit, delete, or favorite posts\./i),
+    ).toBeInTheDocument();
   });
 });
