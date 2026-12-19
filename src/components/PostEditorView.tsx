@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { BlogCategory, BlogPost, NewBlogPostInput } from "../types/blog";
 
 interface PostEditorViewProps {
@@ -19,30 +19,16 @@ export function PostEditorView({
   onUpdatePost,
   onCancel,
 }: PostEditorViewProps) {
-  const [title, setTitle] = useState("");
-  const [category, setCategory] = useState<BlogCategory>("Tech");
-  const [author, setAuthor] = useState("NMC Dev");
-  const [excerpt, setExcerpt] = useState("");
-  const [content, setContent] = useState("");
+  // Parent passes a key derived from editingPost.id so state initializes cleanly per post.
+  const [title, setTitle] = useState(editingPost?.title ?? "");
+  const [category, setCategory] = useState<BlogCategory>(
+    editingPost?.category ?? "Tech",
+  );
+  const [author, setAuthor] = useState(editingPost?.author ?? "NMC Dev");
+  const [excerpt, setExcerpt] = useState(editingPost?.excerpt ?? "");
+  const [content, setContent] = useState(editingPost?.content ?? "");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (editingPost) {
-      setTitle(editingPost.title);
-      setCategory(editingPost.category);
-      setAuthor(editingPost.author);
-      setExcerpt(editingPost.excerpt);
-      setContent(editingPost.content);
-    } else {
-      setTitle("");
-      setCategory("Tech");
-      setAuthor("NMC Dev");
-      setExcerpt("");
-      setContent("");
-    }
-    setErrorMessage(null);
-  }, [editingPost]);
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
