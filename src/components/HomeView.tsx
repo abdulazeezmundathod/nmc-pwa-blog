@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { sortPostsOldestFirst } from "../lib/postMapper";
 import type { BlogCategory, BlogPost, PostConflict } from "../types/blog";
+import { SyncStatusBanners } from "./SyncStatusBanners";
 
 interface HomeViewProps {
   posts: BlogPost[];
@@ -9,6 +10,7 @@ interface HomeViewProps {
   isSyncingQueue: boolean;
   conflict: PostConflict | null;
   syncError: string | null;
+  isAuthenticated?: boolean;
   onResolveConflict: (choice: "cloud" | "local") => Promise<void> | void;
   onFlushQueue: () => Promise<void> | void;
   onRetryLoad: () => Promise<void> | void;
@@ -33,6 +35,7 @@ export function HomeView({
   isSyncingQueue,
   conflict,
   syncError,
+  isAuthenticated = true,
   onResolveConflict,
   onFlushQueue,
   onRetryLoad,
@@ -55,30 +58,28 @@ export function HomeView({
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const orderedPosts = sortPostsOldestFirst(posts);
 
-  // Count favorites matching the active category and search query before applying onlyFavorites
+  const matchesSearchQuery = (post: BlogPost): boolean => {
+    if (!normalizedQuery) return true;
+    return (
+      post.title.toLowerCase().includes(normalizedQuery) ||
+      post.excerpt.toLowerCase().includes(normalizedQuery) ||
+      post.content.toLowerCase().includes(normalizedQuery) ||
+      post.author.toLowerCase().includes(normalizedQuery)
+    );
+  };
+
+  // Count favorites matching the active category and search query before applying onlyFavorites.
   const matchingFavoriteCount = orderedPosts.filter((post) => {
     const matchesCategory =
       selectedCategory === "All" || post.category === selectedCategory;
-    const matchesSearch =
-      !normalizedQuery ||
-      post.title.toLowerCase().includes(normalizedQuery) ||
-      post.excerpt.toLowerCase().includes(normalizedQuery) ||
-      post.content.toLowerCase().includes(normalizedQuery);
-
-    return matchesCategory && matchesSearch && post.isFavorite;
+    return matchesCategory && matchesSearchQuery(post) && post.isFavorite;
   }).length;
 
   const filteredPosts = orderedPosts.filter((post) => {
     const matchesCategory =
       selectedCategory === "All" || post.category === selectedCategory;
     const matchesFavorite = !onlyFavorites || post.isFavorite;
-    const matchesSearch =
-      !normalizedQuery ||
-      post.title.toLowerCase().includes(normalizedQuery) ||
-      post.excerpt.toLowerCase().includes(normalizedQuery) ||
-      post.content.toLowerCase().includes(normalizedQuery);
-
-    return matchesCategory && matchesFavorite && matchesSearch;
+    return matchesCategory && matchesFavorite && matchesSearchQuery(post);
   });
 
   const hasSubFilter = selectedCategory !== "All" || normalizedQuery.length > 0;
@@ -142,89 +143,21 @@ export function HomeView({
     }
   };
 
-  const showSyncBar = !isOnline || pendingSyncCount > 0;
-
   return (
     <section className="mx-auto max-w-3xl px-4 pb-6 pt-3">
-      {/* Keep offline, conflict, error, and filter bars inside one sticky stack to prevent overlap */}
-      <div className="sticky top-[64px] z-20 max-h-[55vh] space-y-2.5 overflow-y-auto sm:top-[72px]">
-        {conflict && (
-          <div className="rounded-2xl border border-amber-300 bg-amber-50/95 p-3.5 text-xs text-amber-950 shadow-sm backdrop-blur">
-            <p className="font-bold">
-              Sync Conflict കണ്ടെത്തി: &ldquo;{conflict.cloudPost.title}&rdquo;
-            </p>
-            <p className="mt-1 text-amber-800">
-              നിങ്ങൾ മാറ്റം വരുത്തിയതിനിടയിൽ ക്ലൗഡിലും ഈ പോസ്റ്റ് അപ്‌ഡേറ്റ് ആയിട്ടുണ്ട് (Cloud
-              അപ്‌ഡേറ്റ്: {conflict.cloudPost.updatedAt}). ഏത് പതിപ്പാണ്
-              നിലനിർത്തേണ്ടതെന്ന് തിരഞ്ഞെടുക്കുക:
-            </p>
-            <div className="mt-2.5 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => void onResolveConflict("cloud")}
-                className="rounded-xl bg-amber-900 px-3 py-1.5 font-semibold text-white hover:bg-amber-800"
-              >
-                Cloud പതിപ്പ് നിലനിർത്തുക
-              </button>
-              <button
-                type="button"
-                onClick={() => void onResolveConflict("local")}
-                className="rounded-xl border border-amber-400 bg-white px-3 py-1.5 font-semibold text-amber-950 hover:bg-amber-100"
-              >
-                എന്റെ മാറ്റം Force Apply ചെയ്യുക
-              </button>
-            </div>
-          </div>
-        )}
-
-        {showSyncBar && (
-          <div
-            className={`flex items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-medium shadow-sm backdrop-blur ${
-              !isOnline
-                ? "border-amber-300 bg-amber-50/95 text-amber-900"
-                : "border-blue-300 bg-blue-50/95 text-blue-900"
-            }`}
-          >
-            <div className="flex items-center gap-2">
-              <span
-                className={`inline-block h-2 w-2 shrink-0 rounded-full ${
-                  !isOnline ? "bg-amber-500" : "bg-blue-600"
-                }`}
-              />
-              <span>
-                {!isOnline
-                  ? `ഓഫ്‌ലൈൻ മോഡ്: മാറ്റങ്ങൾ ലോക്കലിൽ സേവ് ആകുന്നു${
-                      pendingSyncCount > 0 ? ` (${pendingSyncCount} ക്യൂവിൽ)` : ""
-                    }.`
-                  : isSyncingQueue
-                    ? "ക്ലൗഡിലേക്ക് മാറ്റങ്ങൾ സിങ്ക് ചെയ്യുന്നു..."
-                    : `${pendingSyncCount} മാറ്റങ്ങൾ ക്ലൗഡിലേക്ക് സിങ്ക് ചെയ്യാൻ ബാക്കിയുണ്ട്.`}
-              </span>
-            </div>
-            {isOnline && pendingSyncCount > 0 && !isSyncingQueue && (
-              <button
-                type="button"
-                onClick={() => void onFlushQueue()}
-                className="shrink-0 rounded-lg bg-blue-100 px-2.5 py-1 font-semibold hover:bg-blue-200"
-              >
-                ഇപ്പോൾ സിങ്ക് ചെയ്യുക
-              </button>
-            )}
-          </div>
-        )}
-
-        {syncError && (
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50/95 px-3.5 py-2 text-xs font-medium text-red-700 shadow-sm backdrop-blur">
-            <span>{syncError}</span>
-            <button
-              type="button"
-              onClick={() => void onRetryLoad()}
-              className="shrink-0 rounded-lg bg-red-100 px-2.5 py-1 font-semibold hover:bg-red-200"
-            >
-              വീണ്ടും ശ്രമിക്കുക
-            </button>
-          </div>
-        )}
+      {/* Keep sync banners and filter controls in a single sticky stack to prevent overlap. */}
+      <div className="sticky top-16 z-20 max-h-[55vh] space-y-2.5 overflow-y-auto sm:top-18">
+        <SyncStatusBanners
+          conflict={conflict}
+          isOnline={isOnline}
+          pendingSyncCount={pendingSyncCount}
+          isSyncingQueue={isSyncingQueue}
+          syncError={syncError}
+          isAuthenticated={isAuthenticated}
+          onResolveConflict={onResolveConflict}
+          onFlushQueue={onFlushQueue}
+          onRetryLoad={onRetryLoad}
+        />
 
         <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white/95 p-3.5 shadow-sm backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:p-4">
           <div className="flex min-w-0 items-center justify-between gap-2 sm:flex-1">

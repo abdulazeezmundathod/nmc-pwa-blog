@@ -1,6 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
-import { createSupabaseAuthAdapter } from "@nmc/nmc-auth";
-import { AuthForms, AuthProvider, useAuth } from "@nmc/nmc-auth/ui";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AuthProvider,
+  ForgotPasswordForm,
+  LoginForm,
+  RegisterForm,
+  createSupabaseAuthAdapter,
+  useAuth,
+  type AuthActionResult,
+  type AuthViewMode,
+} from "@nmc/nmc-auth";
 import { BlogNavbar } from "./components/BlogNavbar";
 import { HomeView } from "./components/HomeView";
 import { PostEditorView } from "./components/PostEditorView";
@@ -8,6 +16,12 @@ import { ResetPasswordView } from "./components/ResetPasswordView";
 import { useCloudBlogSync } from "./hooks/useCloudBlogSync";
 import { isSupabaseConfigured, supabase } from "./lib/supabase";
 import type { BlogPost, BlogView, NewBlogPostInput } from "./types/blog";
+
+type PendingAuthAction =
+  | { type: "create" }
+  | { type: "edit"; post: BlogPost }
+  | { type: "favorite"; postId: string }
+  | { type: "delete"; postId: string };
 
 function hasRecoveryParamsInLocation(): boolean {
   if (typeof window === "undefined") {
@@ -29,14 +43,24 @@ function hasRecoveryParamsInLocation(): boolean {
 }
 
 function BlogShell() {
-  const { user, loading: isAuthLoading, signOut } = useAuth();
+  const {
+    user,
+    loading: isAuthLoading,
+    signIn,
+    signUp,
+    resetPassword,
+    signOut,
+  } = useAuth();
   const [activeView, setActiveView] = useState<BlogView>("home");
   const [editingPost, setEditingPost] = useState<BlogPost | null>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authMode, setAuthMode] = useState<AuthViewMode>("login");
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() =>
     hasRecoveryParamsInLocation(),
   );
+
+  const pendingActionRef = useRef<PendingAuthAction | null>(null);
 
   const {
     posts,
@@ -63,6 +87,7 @@ function BlogShell() {
 
     const { data } = client.auth.onAuthStateChange((event) => {
       if (event === "PASSWORD_RECOVERY") {
+        pendingActionRef.current = null;
         setIsPasswordRecovery(true);
         setShowAuthModal(false);
         setAuthNotice(null);
@@ -74,47 +99,122 @@ function BlogShell() {
     };
   }, []);
 
-  const requireAuth = (action: () => void) => {
+  const executeProtectedAction = (action: PendingAuthAction) => {
+    if (action.type === "create") {
+      setEditingPost(null);
+      setIsPasswordRecovery(false);
+      setActiveView("post");
+      return;
+    }
+    if (action.type === "edit") {
+      setEditingPost(action.post);
+      setIsPasswordRecovery(false);
+      setActiveView("post");
+      return;
+    }
+    if (action.type === "favorite") {
+      void toggleFavorite(action.postId);
+      return;
+    }
+    if (action.type === "delete") {
+      void deletePost(action.postId);
+    }
+  };
+
+  const requireAuth = (action: PendingAuthAction, notice: string) => {
     if (isAuthLoading) {
       return;
     }
 
     if (!user) {
-      setAuthNotice("Sign in to create, edit, delete, or favorite posts.");
+      pendingActionRef.current = action;
+      setAuthMode("login");
+      setAuthNotice(notice);
       setShowAuthModal(true);
       return;
     }
 
     setAuthNotice(null);
-    action();
+    executeProtectedAction(action);
+  };
+
+  const handleAuthSuccess = (mode: AuthViewMode) => {
+    if (mode !== "login") {
+      return;
+    }
+
+    const queuedAction = pendingActionRef.current;
+    pendingActionRef.current = null;
+    setShowAuthModal(false);
+    setAuthNotice(null);
+    void loadPosts().then(() => {
+      if (queuedAction) {
+        executeProtectedAction(queuedAction);
+      }
+    });
+  };
+
+  const handleLoginSubmit = async (values: {
+    email: string;
+    password: string;
+  }): Promise<AuthActionResult> => {
+    const result = await signIn(values.email, values.password);
+    if (result.ok) {
+      handleAuthSuccess("login");
+    }
+    return result;
+  };
+
+  const handleRegisterSubmit = async (values: {
+    displayName: string;
+    email: string;
+    password: string;
+  }): Promise<AuthActionResult> => {
+    const result = await signUp(values.email, values.password, {
+      display_name: values.displayName,
+    });
+    if (result.ok) {
+      handleAuthSuccess("register");
+    }
+    return result;
+  };
+
+  const handleForgotPasswordSubmit = async (values: {
+    email: string;
+  }): Promise<AuthActionResult> => {
+    const result = await resetPassword(values.email);
+    if (result.ok) {
+      handleAuthSuccess("forgot-password");
+    }
+    return result;
   };
 
   const handleSelectView = (view: BlogView) => {
     if (view === "post") {
-      requireAuth(() => {
-        setEditingPost(null);
-        setIsPasswordRecovery(false);
-        setActiveView("post");
-      });
+      requireAuth(
+        { type: "create" },
+        "Sign in to create, edit, delete, or favorite posts.",
+      );
       return;
     }
 
+    pendingActionRef.current = null;
     setIsPasswordRecovery(false);
     setActiveView(view);
   };
 
   const handleStartEditPost = (post: BlogPost) => {
-    requireAuth(() => {
-      setEditingPost(post);
-      setIsPasswordRecovery(false);
-      setActiveView("post");
-    });
+    requireAuth(
+      { type: "edit", post },
+      "Sign in to create, edit, delete, or favorite posts.",
+    );
   };
 
   const handleToggleFavorite = (postId: string) => {
-    requireAuth(() => {
-      void toggleFavorite(postId);
-    });
+    requireAuth(
+      { type: "favorite", postId },
+      "Sign in to create, edit, delete, or favorite posts.",
+    );
   };
 
   const handleDeletePost = async (postId: string) => {
@@ -123,6 +223,8 @@ function BlogShell() {
     }
 
     if (!user) {
+      pendingActionRef.current = { type: "delete", postId };
+      setAuthMode("login");
       setAuthNotice("Sign in to delete posts.");
       setShowAuthModal(true);
       return;
@@ -133,6 +235,7 @@ function BlogShell() {
 
   const handleCreateAndReturn = async (input: NewBlogPostInput) => {
     if (!user) {
+      setAuthMode("login");
       setAuthNotice("Sign in to publish a new post.");
       setShowAuthModal(true);
       return;
@@ -148,6 +251,7 @@ function BlogShell() {
     input: NewBlogPostInput,
   ) => {
     if (!user) {
+      setAuthMode("login");
       setAuthNotice("Sign in to update this post.");
       setShowAuthModal(true);
       return;
@@ -159,11 +263,13 @@ function BlogShell() {
   };
 
   const handleSignOut = async () => {
+    pendingActionRef.current = null;
     await signOut();
     setEditingPost(null);
     setIsPasswordRecovery(false);
     setActiveView("home");
     setShowAuthModal(false);
+    setAuthMode("login");
     setAuthNotice(null);
   };
 
@@ -212,6 +318,7 @@ function BlogShell() {
             <button
               type="button"
               onClick={() => {
+                setAuthMode("login");
                 setAuthNotice(null);
                 setShowAuthModal((prev) => !prev);
               }}
@@ -236,20 +343,33 @@ function BlogShell() {
                 {authNotice}
               </p>
             )}
-            <AuthForms
-              initialMode="login"
-              onSuccess={(mode) => {
-                if (mode === "login") {
-                  setShowAuthModal(false);
-                  setAuthNotice(null);
-                  void loadPosts();
-                }
-              }}
-            />
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              {authMode === "login" && (
+                <LoginForm
+                  onSubmit={handleLoginSubmit}
+                  onSwitchToRegister={() => setAuthMode("register")}
+                  onSwitchToForgotPassword={() =>
+                    setAuthMode("forgot-password")
+                  }
+                />
+              )}
+              {authMode === "register" && (
+                <RegisterForm
+                  onSubmit={handleRegisterSubmit}
+                  onSwitchToLogin={() => setAuthMode("login")}
+                />
+              )}
+              {authMode === "forgot-password" && (
+                <ForgotPasswordForm
+                  onSubmit={handleForgotPasswordSubmit}
+                  onBackToLogin={() => setAuthMode("login")}
+                />
+              )}
+            </div>
           </section>
         )}
 
-      {/* Surface sync errors and conflicts during editing so mutations are never silently lost. */}
+      {/* Keep sync error and conflict controls visible while editing so mutations are never silently lost. */}
       {!isPasswordRecovery &&
         activeView === "post" &&
         (syncError || conflict) && (
@@ -310,6 +430,7 @@ function BlogShell() {
               isSyncingQueue={isSyncingQueue}
               conflict={conflict}
               syncError={syncError}
+              isAuthenticated={Boolean(user)}
               onResolveConflict={resolveConflict}
               onFlushQueue={() => flushSyncQueue(true)}
               onRetryLoad={loadPosts}
@@ -342,7 +463,7 @@ export function App() {
       ? undefined
       : `${window.location.origin}/reset-password`;
 
-  // Adapter accepts a nullable Supabase client and falls back safely when unconfigured.
+  // Accept a nullable Supabase client so unconfigured environments fail gracefully.
   const adapter = useMemo(
     () => createSupabaseAuthAdapter(supabase, passwordResetRedirectTo),
     [passwordResetRedirectTo],

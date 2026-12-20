@@ -4,12 +4,14 @@ interface BlogNavbarProps {
   activeView: BlogView;
   postCount: number;
   onSelectView: (view: BlogView) => void;
+  isRecoveryActive?: boolean;
 }
 
 export function BlogNavbar({
   activeView,
   postCount,
   onSelectView,
+  isRecoveryActive = false,
 }: BlogNavbarProps) {
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
@@ -29,9 +31,12 @@ export function BlogNavbar({
         >
           <button
             type="button"
+            aria-current={
+              !isRecoveryActive && activeView === "home" ? "page" : undefined
+            }
             onClick={() => onSelectView("home")}
             className={`rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-3.5 sm:text-sm ${
-              activeView === "home"
+              !isRecoveryActive && activeView === "home"
                 ? "bg-slate-900 text-white shadow-sm"
                 : "bg-slate-100 text-slate-700 hover:bg-slate-200"
             }`}
@@ -40,14 +45,17 @@ export function BlogNavbar({
           </button>
           <button
             type="button"
+            aria-current={
+              !isRecoveryActive && activeView === "post" ? "page" : undefined
+            }
             onClick={() => onSelectView("post")}
             className={`rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-3.5 sm:text-sm ${
-              activeView === "post"
+              !isRecoveryActive && activeView === "post"
                 ? "bg-blue-600 text-white shadow-sm"
                 : "bg-blue-50 text-blue-700 hover:bg-blue-100"
             }`}
           >
-            + പുതിയ പോസ്റ്റ്
+            New Post
           </button>
         </nav>
       </div>

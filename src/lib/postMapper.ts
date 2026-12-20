@@ -2,7 +2,6 @@ import type { BlogCategory, BlogPost } from "../types/blog";
 
 export interface PostRow {
   id: string;
-  // Optional until all database queries and fixtures project user_id.
   user_id?: string | null;
   title: string;
   excerpt: string;
@@ -14,26 +13,46 @@ export interface PostRow {
   is_favorite: boolean | null;
 }
 
-const VALID_CATEGORIES: BlogCategory[] = ["Tech", "PWA", "Notes", "Life"];
+const DEFAULT_AUTHOR = "NMC Dev";
+
+const VALID_CATEGORIES: readonly BlogCategory[] = [
+  "Tech",
+  "PWA",
+  "Notes",
+  "Life",
+];
+
+function normalizeOptionalString(rawValue: unknown): string | undefined {
+  if (typeof rawValue !== "string") {
+    return undefined;
+  }
+
+  const trimmed = rawValue.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
 
 export function normalizeCategory(raw: string): BlogCategory {
-  return VALID_CATEGORIES.includes(raw as BlogCategory)
-    ? (raw as BlogCategory)
+  const normalized = raw.trim();
+  return VALID_CATEGORIES.includes(normalized as BlogCategory)
+    ? (normalized as BlogCategory)
     : "Notes";
 }
 
 export function mapRowToPost(row: PostRow): BlogPost {
-  const createdAt = row.created_at;
-  const updatedAt = row.updated_at || createdAt;
+  const createdAt = row.created_at.trim();
+  const updatedAt = normalizeOptionalString(row.updated_at) ?? createdAt;
+  const userId = normalizeOptionalString(row.user_id);
+  const author = normalizeOptionalString(row.author) ?? DEFAULT_AUTHOR;
 
+  // Omit userId when absent so object equality tests stay deterministic.
   return {
     id: row.id,
-    userId: row.user_id ?? undefined,
+    ...(userId !== undefined ? { userId } : {}),
     title: row.title,
     excerpt: row.excerpt,
     content: row.content,
     category: normalizeCategory(row.category),
-    author: row.author,
+    author,
     createdAt,
     updatedAt,
     isFavorite: Boolean(row.is_favorite),

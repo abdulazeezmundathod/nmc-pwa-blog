@@ -24,7 +24,9 @@ export function PostEditorView({
   const [category, setCategory] = useState<BlogCategory>(
     editingPost?.category ?? "Tech",
   );
-  const [author, setAuthor] = useState(editingPost?.author ?? "NMC Dev");
+  const [author, setAuthor] = useState(
+    editingPost?.author?.trim() || "NMC Dev",
+  );
   const [excerpt, setExcerpt] = useState(editingPost?.excerpt ?? "");
   const [content, setContent] = useState(editingPost?.content ?? "");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -32,6 +34,9 @@ export function PostEditorView({
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSubmitting) {
+      return;
+    }
 
     const trimmedTitle = title.trim();
     const trimmedExcerpt = excerpt.trim();

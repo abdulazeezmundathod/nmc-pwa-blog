@@ -6,8 +6,31 @@ const supabaseKey = (
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 )?.trim();
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey);
+function isValidHttpUrl(value?: string): boolean {
+  if (!value) {
+    return false;
+  }
 
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export const isSupabaseConfigured = Boolean(
+  isValidHttpUrl(supabaseUrl) && supabaseKey,
+);
+
+// Configure PKCE/session handling so auth callbacks and password recovery work reliably.
 export const supabase = isSupabaseConfigured
-  ? createClient(supabaseUrl!, supabaseKey!)
+  ? createClient(supabaseUrl!, supabaseKey!, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        flowType: "pkce",
+      },
+    })
   : null;

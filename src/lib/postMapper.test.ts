@@ -8,7 +8,7 @@ import {
 } from "./postMapper";
 
 describe("postMapper", () => {
-  it("normalizes valid categories and falls back to Tech for unknown values", () => {
+  it("normalizes valid categories and falls back to Notes for unknown values", () => {
     expect(normalizeCategory("Tech")).toBe("Tech");
     expect(normalizeCategory("PWA")).toBe("PWA");
     expect(normalizeCategory("Notes")).toBe("Notes");
@@ -16,9 +16,10 @@ describe("postMapper", () => {
     expect(normalizeCategory("UnknownCategory")).toBe("Notes");
   });
 
-  it("maps a database PostRow to BlogPost with fallback timestamps and boolean favorite", () => {
+  it("maps a database PostRow to BlogPost with fallback timestamps and ownership fields", () => {
     const row: PostRow = {
       id: "post-1",
+      user_id: "  user-123  ",
       title: "Offline First Guide",
       excerpt: "How IndexedDB works",
       content: "Full content here",
@@ -32,6 +33,7 @@ describe("postMapper", () => {
     const mapped = mapRowToPost(row);
     expect(mapped).toEqual({
       id: "post-1",
+      userId: "user-123",
       title: "Offline First Guide",
       excerpt: "How IndexedDB works",
       content: "Full content here",
@@ -43,9 +45,33 @@ describe("postMapper", () => {
     });
   });
 
+  it("normalizes blank or missing user_id and applies safe string fallbacks", () => {
+    const row: PostRow = {
+      id: "post-blank",
+      user_id: "   ",
+      title: "",
+      excerpt: "",
+      content: "",
+      category: "Invalid",
+      author: "",
+      created_at: "",
+      updated_at: undefined,
+      is_favorite: true,
+    };
+
+    const mapped = mapRowToPost(row);
+    expect(mapped.userId).toBeUndefined();
+    expect(mapped.category).toBe("Notes");
+    expect(mapped.author).toBe("NMC Dev");
+    expect(mapped.createdAt).toBe("");
+    expect(mapped.updatedAt).toBe("");
+    expect(mapped.isFavorite).toBe(true);
+  });
+
   it("sorts posts oldest first without mutating the original array", () => {
     const p1: BlogPost = {
       id: "post-b",
+      userId: "user-1",
       title: "Second on same day",
       excerpt: "",
       content: "",
@@ -57,6 +83,7 @@ describe("postMapper", () => {
     };
     const p2: BlogPost = {
       id: "post-a",
+      userId: "user-1",
       title: "First on same day",
       excerpt: "",
       content: "",
@@ -68,6 +95,7 @@ describe("postMapper", () => {
     };
     const p3: BlogPost = {
       id: "post-earlier",
+      userId: "user-2",
       title: "Earlier post",
       excerpt: "",
       content: "",

@@ -4,7 +4,10 @@ const DB_NAME = "nmc_pwa_blog_offline_db";
 const DB_VERSION = 2;
 const POSTS_STORE = "posts_cache";
 const QUEUE_STORE = "sync_queue";
+const SCOPE_INDEX = "by_scope";
 const DEFAULT_SCOPE = "guest";
+
+type ScopedStoreName = typeof POSTS_STORE | typeof QUEUE_STORE;
 
 interface CachedPostRecord {
   storageKey: string;
@@ -25,6 +28,41 @@ function buildPostStorageKey(scope: string, postId: string): string {
   return `${scope}::${postId}`;
 }
 
+function assertNonEmptyId(value: string, label: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new Error(`Invalid ${label}: expected a non-empty string`);
+  }
+  return trimmed;
+}
+
+function assertValidSeq(seq: number): number {
+  if (!Number.isSafeInteger(seq) || seq <= 0) {
+    throw new Error(`Invalid sync queue sequence number: ${seq}`);
+  }
+  return seq;
+}
+
+function parseTimestamp(value?: string): number {
+  if (!value) {
+    return Number.NaN;
+  }
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : Number.NaN;
+}
+
+function comparePostsByCreatedAt(a: BlogPost, b: BlogPost): number {
+  const aTime = parseTimestamp(a.createdAt);
+  const bTime = parseTimestamp(b.createdAt);
+
+  if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+    return aTime - bTime;
+  }
+
+  const dateDiff = (a.createdAt ?? "").localeCompare(b.createdAt ?? "");
+  return dateDiff !== 0 ? dateDiff : a.id.localeCompare(b.id);
+}
+
 function openOfflineDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof window === "undefined" || !window.indexedDB) {
@@ -34,9 +72,14 @@ function openOfflineDb(): Promise<IDBDatabase> {
 
     const request = window.indexedDB.open(DB_NAME, DB_VERSION);
 
+    request.onblocked = () => {
+      reject(new Error("Offline database upgrade is blocked by another tab"));
+    };
+
     request.onupgradeneeded = (event) => {
       const db = request.result;
       const oldVersion = event.oldVersion;
+      const upgradeTx = request.transaction;
 
       // Recreate posts_cache with a composite scope::id key to isolate user accounts.
       if (db.objectStoreNames.contains(POSTS_STORE)) {
@@ -45,7 +88,7 @@ function openOfflineDb(): Promise<IDBDatabase> {
       const postsStore = db.createObjectStore(POSTS_STORE, {
         keyPath: "storageKey",
       });
-      postsStore.createIndex("by_scope", "scope", { unique: false });
+      postsStore.createIndex(SCOPE_INDEX, "scope", { unique: false });
 
       // Auto-incrementing sequence preserves strict FIFO replay order for offline mutations.
       if (!db.objectStoreNames.contains(QUEUE_STORE)) {
@@ -53,59 +96,86 @@ function openOfflineDb(): Promise<IDBDatabase> {
           keyPath: "seq",
           autoIncrement: true,
         });
-        queueStore.createIndex("by_scope", "scope", { unique: false });
-      } else if (oldVersion < 2) {
-        const queueStore = request.transaction?.objectStore(QUEUE_STORE);
-        if (queueStore && !queueStore.indexNames.contains("by_scope")) {
-          queueStore.createIndex("by_scope", "scope", { unique: false });
+        queueStore.createIndex(SCOPE_INDEX, "scope", { unique: false });
+      } else if (oldVersion < 2 && upgradeTx) {
+        const queueStore = upgradeTx.objectStore(QUEUE_STORE);
+        if (!queueStore.indexNames.contains(SCOPE_INDEX)) {
+          queueStore.createIndex(SCOPE_INDEX, "scope", { unique: false });
         }
       }
     };
 
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () =>
-      reject(request.error ?? new Error("Failed to open offline database"));
-  });
-}
-
-export async function getCachedPosts(scope?: string): Promise<BlogPost[]> {
-  const normalizedScope = normalizeScope(scope);
-  const db = await openOfflineDb();
-
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(POSTS_STORE, "readonly");
-    const store = tx.objectStore(POSTS_STORE);
-    const index = store.index("by_scope");
-    const req = index.getAll(IDBKeyRange.only(normalizedScope));
-
-    req.onsuccess = () => {
-      const records = (req.result as CachedPostRecord[]) ?? [];
-      const items = records.map((record) => record.post);
-      items.sort((a, b) => {
-        const aCreated = a.createdAt ?? "";
-        const bCreated = b.createdAt ?? "";
-        const dateDiff = aCreated.localeCompare(bCreated);
-        return dateDiff !== 0 ? dateDiff : a.id.localeCompare(b.id);
-      });
-      resolve(items);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+      };
+      resolve(db);
     };
-    req.onerror = () =>
-      reject(req.error ?? new Error("Failed to read cached posts"));
+
+    request.onerror = () => {
+      reject(request.error ?? new Error("Failed to open offline database"));
+    };
   });
 }
 
-export async function replaceCachedPosts(
-  posts: BlogPost[],
-  scope?: string,
-): Promise<void> {
+function runReadByScope<TRecord>(
+  storeName: ScopedStoreName,
+  scope: string | undefined,
+  errorMessage: string,
+): Promise<TRecord[]> {
   const normalizedScope = normalizeScope(scope);
-  const db = await openOfflineDb();
 
+  return openOfflineDb().then(
+    (db) =>
+      new Promise<TRecord[]>((resolve, reject) => {
+        const tx = db.transaction(storeName, "readonly");
+        const index = tx.objectStore(storeName).index(SCOPE_INDEX);
+        const req = index.getAll(IDBKeyRange.only(normalizedScope));
+        let records: TRecord[] = [];
+        let settled = false;
+
+        const fail = (err: unknown) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          db.close();
+          reject(err instanceof Error ? err : new Error(errorMessage));
+        };
+
+        req.onsuccess = () => {
+          records = (req.result as TRecord[]) ?? [];
+        };
+        req.onerror = () => fail(req.error ?? new Error(errorMessage));
+
+        tx.oncomplete = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          db.close();
+          resolve(records);
+        };
+        tx.onerror = () =>
+          fail(tx.error ?? new Error(`${errorMessage} (transaction failed)`));
+        tx.onabort = () =>
+          fail(tx.error ?? new Error(`${errorMessage} (transaction aborted)`));
+      }),
+  );
+}
+
+function deleteRecordsInStoreByScope(
+  tx: IDBTransaction,
+  storeName: ScopedStoreName,
+  scope: string,
+  errorMessage: string,
+  onCleared?: (store: IDBObjectStore) => void,
+): Promise<void> {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(POSTS_STORE, "readwrite");
-    const store = tx.objectStore(POSTS_STORE);
-    const index = store.index("by_scope");
-    const cursorReq = index.openCursor(IDBKeyRange.only(normalizedScope));
+    const store = tx.objectStore(storeName);
+    const index = store.index(SCOPE_INDEX);
+    const cursorReq = index.openCursor(IDBKeyRange.only(scope));
 
     cursorReq.onsuccess = () => {
       const cursor = cursorReq.result;
@@ -115,24 +185,90 @@ export async function replaceCachedPosts(
         return;
       }
 
-      for (const post of posts) {
-        const record: CachedPostRecord = {
-          storageKey: buildPostStorageKey(normalizedScope, post.id),
-          scope: normalizedScope,
-          post,
-        };
-        store.put(record);
-      }
+      onCleared?.(store);
+      resolve();
     };
 
-    cursorReq.onerror = () =>
-      reject(cursorReq.error ?? new Error("Failed to clear scoped post cache"));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error("Failed to replace cached posts"));
-    tx.onabort = () =>
-      reject(tx.error ?? new Error("Replace cached posts transaction aborted"));
+    cursorReq.onerror = () => {
+      reject(cursorReq.error ?? new Error(errorMessage));
+    };
   });
+}
+
+function runWriteTransaction(
+  storeName: ScopedStoreName,
+  errorMessage: string,
+  execute: (db: IDBDatabase, tx: IDBTransaction) => Promise<void> | void,
+): Promise<void> {
+  return openOfflineDb().then(
+    (db) =>
+      new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(storeName, "readwrite");
+        let settled = false;
+
+        const fail = (err: unknown) => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          db.close();
+          reject(err instanceof Error ? err : new Error(errorMessage));
+        };
+
+        tx.oncomplete = () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          db.close();
+          resolve();
+        };
+        tx.onerror = () => fail(tx.error ?? new Error(errorMessage));
+        tx.onabort = () =>
+          fail(tx.error ?? new Error(`${errorMessage} (transaction aborted)`));
+
+        Promise.resolve(execute(db, tx)).catch(fail);
+      }),
+  );
+}
+
+export async function getCachedPosts(scope?: string): Promise<BlogPost[]> {
+  const records = await runReadByScope<CachedPostRecord>(
+    POSTS_STORE,
+    scope,
+    "Failed to read cached posts",
+  );
+  return records.map((record) => record.post).sort(comparePostsByCreatedAt);
+}
+
+export async function replaceCachedPosts(
+  posts: BlogPost[],
+  scope?: string,
+): Promise<void> {
+  const normalizedScope = normalizeScope(scope);
+
+  await runWriteTransaction(
+    POSTS_STORE,
+    "Failed to replace cached posts",
+    (_db, tx) =>
+      deleteRecordsInStoreByScope(
+        tx,
+        POSTS_STORE,
+        normalizedScope,
+        "Failed to clear scoped post cache",
+        (store) => {
+          for (const post of posts) {
+            const postId = assertNonEmptyId(post.id, "post.id");
+            const record: CachedPostRecord = {
+              storageKey: buildPostStorageKey(normalizedScope, postId),
+              scope: normalizedScope,
+              post,
+            };
+            store.put(record);
+          }
+        },
+      ),
+  );
 }
 
 export async function upsertCachedPost(
@@ -140,23 +276,20 @@ export async function upsertCachedPost(
   scope?: string,
 ): Promise<void> {
   const normalizedScope = normalizeScope(scope);
-  const db = await openOfflineDb();
+  const postId = assertNonEmptyId(post.id, "post.id");
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(POSTS_STORE, "readwrite");
-    const record: CachedPostRecord = {
-      storageKey: buildPostStorageKey(normalizedScope, post.id),
-      scope: normalizedScope,
-      post,
-    };
-    tx.objectStore(POSTS_STORE).put(record);
-
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error("Failed to upsert cached post"));
-    tx.onabort = () =>
-      reject(tx.error ?? new Error("Upsert cached post transaction aborted"));
-  });
+  await runWriteTransaction(
+    POSTS_STORE,
+    "Failed to upsert cached post",
+    (_db, tx) => {
+      const record: CachedPostRecord = {
+        storageKey: buildPostStorageKey(normalizedScope, postId),
+        scope: normalizedScope,
+        post,
+      };
+      tx.objectStore(POSTS_STORE).put(record);
+    },
+  );
 }
 
 export async function deleteCachedPost(
@@ -164,48 +297,33 @@ export async function deleteCachedPost(
   scope?: string,
 ): Promise<void> {
   const normalizedScope = normalizeScope(scope);
-  const db = await openOfflineDb();
+  const normalizedPostId = assertNonEmptyId(postId, "postId");
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(POSTS_STORE, "readwrite");
-    tx.objectStore(POSTS_STORE).delete(
-      buildPostStorageKey(normalizedScope, postId),
-    );
-
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error("Failed to delete cached post"));
-    tx.onabort = () =>
-      reject(tx.error ?? new Error("Delete cached post transaction aborted"));
-  });
+  await runWriteTransaction(
+    POSTS_STORE,
+    "Failed to delete cached post",
+    (_db, tx) => {
+      tx.objectStore(POSTS_STORE).delete(
+        buildPostStorageKey(normalizedScope, normalizedPostId),
+      );
+    },
+  );
 }
 
 export async function clearCachedPosts(scope?: string): Promise<void> {
   const normalizedScope = normalizeScope(scope);
-  const db = await openOfflineDb();
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(POSTS_STORE, "readwrite");
-    const store = tx.objectStore(POSTS_STORE);
-    const index = store.index("by_scope");
-    const cursorReq = index.openCursor(IDBKeyRange.only(normalizedScope));
-
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (cursor) {
-        cursor.delete();
-        cursor.continue();
-      }
-    };
-
-    cursorReq.onerror = () =>
-      reject(cursorReq.error ?? new Error("Failed to clear cached posts"));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error("Failed to clear cached posts"));
-    tx.onabort = () =>
-      reject(tx.error ?? new Error("Clear cached posts transaction aborted"));
-  });
+  await runWriteTransaction(
+    POSTS_STORE,
+    "Failed to clear cached posts",
+    (_db, tx) =>
+      deleteRecordsInStoreByScope(
+        tx,
+        POSTS_STORE,
+        normalizedScope,
+        "Failed to clear cached posts",
+      ),
+  );
 }
 
 export async function enqueueSyncItem(
@@ -213,92 +331,59 @@ export async function enqueueSyncItem(
   scope?: string,
 ): Promise<void> {
   const normalizedScope = normalizeScope(scope ?? item.userId);
-  const db = await openOfflineDb();
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(QUEUE_STORE, "readwrite");
-    const record: Omit<QueuedSyncRecord, "seq"> = {
-      ...item,
-      scope: normalizedScope,
-    };
-    tx.objectStore(QUEUE_STORE).add(record);
-
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error("Failed to enqueue sync item"));
-    tx.onabort = () =>
-      reject(tx.error ?? new Error("Enqueue sync item transaction aborted"));
-  });
+  await runWriteTransaction(
+    QUEUE_STORE,
+    "Failed to enqueue sync item",
+    (_db, tx) => {
+      const record: Omit<QueuedSyncRecord, "seq"> = {
+        ...item,
+        scope: normalizedScope,
+      };
+      tx.objectStore(QUEUE_STORE).add(record);
+    },
+  );
 }
 
 export async function getQueuedSyncItems(
   scope?: string,
 ): Promise<SyncQueueItem[]> {
-  const normalizedScope = normalizeScope(scope);
-  const db = await openOfflineDb();
+  const records = await runReadByScope<QueuedSyncRecord>(
+    QUEUE_STORE,
+    scope,
+    "Failed to read queued sync items",
+  );
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(QUEUE_STORE, "readonly");
-    const store = tx.objectStore(QUEUE_STORE);
-    const index = store.index("by_scope");
-    const req = index.getAll(IDBKeyRange.only(normalizedScope));
+  records.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
 
-    req.onsuccess = () => {
-      const records = (req.result as QueuedSyncRecord[]) ?? [];
-      records.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-      const items: SyncQueueItem[] = records.map(
-        ({ scope: _scope, ...item }) => item,
-      );
-      resolve(items);
-    };
-    req.onerror = () =>
-      reject(req.error ?? new Error("Failed to read queued sync items"));
-  });
+  // Strip internal IndexedDB scope metadata before returning queue items to callers.
+  return records.map(({ scope: _scope, ...item }) => item);
 }
 
 export async function removeQueuedSyncItem(seq: number): Promise<void> {
-  const db = await openOfflineDb();
+  const validSeq = assertValidSeq(seq);
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(QUEUE_STORE, "readwrite");
-    tx.objectStore(QUEUE_STORE).delete(seq);
-
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error("Failed to remove queued sync item"));
-    tx.onabort = () =>
-      reject(
-        tx.error ?? new Error("Remove queued sync item transaction aborted"),
-      );
-  });
+  await runWriteTransaction(
+    QUEUE_STORE,
+    "Failed to remove queued sync item",
+    (_db, tx) => {
+      tx.objectStore(QUEUE_STORE).delete(validSeq);
+    },
+  );
 }
 
 export async function clearQueuedSyncItems(scope?: string): Promise<void> {
   const normalizedScope = normalizeScope(scope);
-  const db = await openOfflineDb();
 
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(QUEUE_STORE, "readwrite");
-    const store = tx.objectStore(QUEUE_STORE);
-    const index = store.index("by_scope");
-    const cursorReq = index.openCursor(IDBKeyRange.only(normalizedScope));
-
-    cursorReq.onsuccess = () => {
-      const cursor = cursorReq.result;
-      if (cursor) {
-        cursor.delete();
-        cursor.continue();
-      }
-    };
-
-    cursorReq.onerror = () =>
-      reject(cursorReq.error ?? new Error("Failed to clear queued sync items"));
-    tx.oncomplete = () => resolve();
-    tx.onerror = () =>
-      reject(tx.error ?? new Error("Failed to clear queued sync items"));
-    tx.onabort = () =>
-      reject(
-        tx.error ?? new Error("Clear queued sync items transaction aborted"),
-      );
-  });
+  await runWriteTransaction(
+    QUEUE_STORE,
+    "Failed to clear queued sync items",
+    (_db, tx) =>
+      deleteRecordsInStoreByScope(
+        tx,
+        QUEUE_STORE,
+        normalizedScope,
+        "Failed to clear queued sync items",
+      ),
+  );
 }
