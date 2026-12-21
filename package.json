@@ -36,7 +36,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@nmc/nmc-auth": "github:abdulazeezmundathod/nmc-auth#v0.1.2",
+    "@nmc/nmc-auth": "github:abdulazeezmundathod/nmc-auth#v0.1.3",
     "@supabase/supabase-js": "^2.120.1",
     "@tailwindcss/vite": "^4.3.5",
     "react": "^19.3.1",
@@ -60,14 +60,14 @@
     "prettier": "^3.10.3",
     "sharp": "^0.35.6",
     "typescript": "~7.1.2",
-    "vite": "^8.4.4",
+    "vite": "^8.4.5",
     "vite-plugin-mkcert": "^2.1.0",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "^5.1.2",
-    "wrangler": "^4.176.0"
+    "wrangler": "^4.176.1"
   },
   "allowScripts": {
-    "github:abdulazeezmundathod/nmc-auth#v0.1.2": true,
+    "github:abdulazeezmundathod/nmc-auth#f62933352033155f7030d35244eebf179648a798": true,
     "esbuild": true,
     "workerd": true
   }
