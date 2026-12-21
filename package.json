@@ -18,7 +18,8 @@
   },
   "license": "UNLICENSED",
   "engines": {
-    "node": ">=26.15.1"
+    "node": ">=24.22.1",
+    "npm": ">=10.9.2"
   },
   "type": "module",
   "scripts": {
@@ -35,7 +36,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@nmc/nmc-auth": "git+https://github.com/abdulazeezmundathod/nmc-auth.git#v0.1.1",
+    "@nmc/nmc-auth": "git+https://github.com/abdulazeezmundathod/nmc-auth.git#main",
     "@supabase/supabase-js": "^2.120.1",
     "@tailwindcss/vite": "^4.3.5",
     "react": "^19.3.1",
@@ -66,7 +67,7 @@
     "wrangler": "^4.176.0"
   },
   "allowScripts": {
-    "github:abdulazeezmundathod/nmc-auth#7e500828a9846981268dfef5f25086baee5f3c0f": true,
+    "github:abdulazeezmundathod/nmc-auth#main": true,
     "esbuild": true,
     "workerd": true
   }
