@@ -36,7 +36,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@nmc/nmc-auth": "git+https://github.com/abdulazeezmundathod/nmc-auth.git#main",
+    "@nmc/nmc-auth": "github:abdulazeezmundathod/nmc-auth#v0.1.2",
     "@supabase/supabase-js": "^2.120.1",
     "@tailwindcss/vite": "^4.3.5",
     "react": "^19.3.1",
@@ -67,7 +67,7 @@
     "wrangler": "^4.176.0"
   },
   "allowScripts": {
-    "github:abdulazeezmundathod/nmc-auth#main": true,
+    "github:abdulazeezmundathod/nmc-auth#v0.1.2": true,
     "esbuild": true,
     "workerd": true
   }
