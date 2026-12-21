@@ -48,7 +48,7 @@ function isAuthOrOwnershipError(error: {
   );
 }
 
-// Remove redundant or superseded queue entries for the same post before enqueueing.
+// Prune superseded queue entries for the same post before enqueueing a newer mutation.
 async function pruneDuplicateQueueItems(
   postId: string,
   actionType: "UPDATE_POST" | "TOGGLE_FAVORITE" | "DELETE_POST",
@@ -99,13 +99,16 @@ export function useCloudBlogSync() {
   const isFetchingRef = useRef<boolean>(false);
   const conflictRef = useRef<PostConflict | null>(null);
   const previousUserIdRef = useRef<string | null | undefined>(undefined);
+  const sessionEpochRef = useRef<number>(0);
+  const postsRef = useRef<BlogPost[]>([]);
   const userIdRef = useRef<string | null>(userId);
   const userScopeRef = useRef<string>(userScope);
 
   useEffect(() => {
     userIdRef.current = userId;
     userScopeRef.current = userScope;
-  }, [userId, userScope]);
+    postsRef.current = posts;
+  }, [userId, userScope, posts]);
 
   useEffect(() => {
     conflictRef.current = conflict;
@@ -114,7 +117,9 @@ export function useCloudBlogSync() {
   const refreshPendingCount = useCallback(async (scope: string) => {
     try {
       const items = await getQueuedSyncItems(scope);
-      setPendingSyncCount(items.length);
+      if (scope === userScopeRef.current) {
+        setPendingSyncCount(items.length);
+      }
     } catch {
       // Ignore IndexedDB read failures in restricted environments.
     }
@@ -169,8 +174,9 @@ export function useCloudBlogSync() {
   const applyQueuedItemToCloud = useCallback(
     async (
       item: SyncQueueItem,
+      epoch: number,
     ): Promise<"synced" | "conflict" | "failed" | "unauthorized"> => {
-      if (!supabase) {
+      if (!supabase || epoch !== sessionEpochRef.current) {
         return "failed";
       }
 
@@ -221,7 +227,6 @@ export function useCloudBlogSync() {
           return isAuthOrOwnershipError(fetchError) ? "unauthorized" : "failed";
         }
 
-        // Skip stale updates if the post no longer exists on the server.
         if (!currentRow) {
           return "synced";
         }
@@ -256,8 +261,11 @@ export function useCloudBlogSync() {
             cloudPost,
             detectedAt: new Date().toISOString(),
           };
-          conflictRef.current = detected;
-          setConflict(detected);
+
+          if (epoch === sessionEpochRef.current) {
+            conflictRef.current = detected;
+            setConflict(detected);
+          }
           return "conflict";
         }
 
@@ -317,14 +325,18 @@ export function useCloudBlogSync() {
     [],
   );
 
-  const fetchLatestCloudPosts = useCallback(async () => {
+  const fetchLatestCloudPosts = useCallback(async (epoch: number) => {
     if (!supabase || !navigator.onLine) {
       return;
     }
 
     const scope = userScopeRef.current;
     const remainingQueue = await getQueuedSyncItems(scope);
-    if (remainingQueue.length > 0 || conflictRef.current) {
+    if (
+      remainingQueue.length > 0 ||
+      conflictRef.current ||
+      epoch !== sessionEpochRef.current
+    ) {
       return;
     }
 
@@ -340,9 +352,14 @@ export function useCloudBlogSync() {
       throw error;
     }
 
+    if (epoch !== sessionEpochRef.current) {
+      return;
+    }
+
     const cloudPosts = sortPostsOldestFirst(
       (data ?? []).map((row) => mapRowToPost(row as PostRow)),
     );
+    postsRef.current = cloudPosts;
     setPosts(cloudPosts);
 
     try {
@@ -364,6 +381,7 @@ export function useCloudBlogSync() {
 
       isSyncingRef.current = true;
       setIsSyncingQueue(true);
+      const epoch = sessionEpochRef.current;
       const scope = userScopeRef.current;
 
       try {
@@ -371,16 +389,20 @@ export function useCloudBlogSync() {
         let anySynced = false;
 
         for (const item of queue) {
-          const status = await applyQueuedItemToCloud(item);
+          if (epoch !== sessionEpochRef.current) {
+            break;
+          }
+
+          const status = await applyQueuedItemToCloud(item, epoch);
 
           if (status === "unauthorized") {
             setSyncError(
-              "Authentication or ownership check failed while syncing queued changes.",
+              "Authentication അല്ലെങ്കിൽ ownership പരിശോധന പരാജയപ്പെട്ടു; queued മാറ്റങ്ങൾ സിങ്ക് ചെയ്യാനായില്ല.",
             );
             break;
           }
 
-          // Halt queue replay on failure or conflict to preserve FIFO ordering.
+          // Halt FIFO replay on failure or conflict so ordering and conflict resolution stay intact.
           if (status === "failed" || status === "conflict") {
             break;
           }
@@ -393,8 +415,13 @@ export function useCloudBlogSync() {
 
         await refreshPendingCount(scope);
 
-        if (refreshAfterFlush && anySynced && !conflictRef.current) {
-          await fetchLatestCloudPosts();
+        if (
+          refreshAfterFlush &&
+          anySynced &&
+          !conflictRef.current &&
+          epoch === sessionEpochRef.current
+        ) {
+          await fetchLatestCloudPosts(epoch);
         }
       } catch {
         // Keep the UI interactive if flushing fails.
@@ -413,24 +440,32 @@ export function useCloudBlogSync() {
 
     isFetchingRef.current = true;
     setSyncError(null);
+    const epoch = sessionEpochRef.current;
     const scope = userScopeRef.current;
     const activeUserId = userIdRef.current;
 
     let cached: BlogPost[] = [];
     try {
       cached = sortPostsOldestFirst(await getCachedPosts(scope));
-      setPosts(cached);
-      await refreshPendingCount(scope);
+      if (epoch === sessionEpochRef.current) {
+        postsRef.current = cached;
+        setPosts(cached);
+        await refreshPendingCount(scope);
+      }
     } catch {
       // Ignore cache read errors.
     } finally {
-      setIsLoadingPosts(false);
+      if (epoch === sessionEpochRef.current) {
+        setIsLoadingPosts(false);
+      }
     }
 
     if (!supabase) {
-      setSyncError(
-        "Supabase environment variables are missing or the dev server was not restarted.",
-      );
+      if (epoch === sessionEpochRef.current) {
+        setSyncError(
+          "Supabase env (.env.local) സജ്ജമാക്കിയിട്ടില്ല അല്ലെങ്കിൽ Dev Server റീസ്റ്റാർട്ട് ചെയ്തിട്ടില്ല.",
+        );
+      }
       isFetchingRef.current = false;
       return;
     }
@@ -440,15 +475,13 @@ export function useCloudBlogSync() {
         if (activeUserId) {
           await flushSyncQueue(false);
         }
-        await fetchLatestCloudPosts();
+        await fetchLatestCloudPosts(epoch);
       }
     } catch (err) {
-      if (cached.length === 0) {
+      if (cached.length === 0 && epoch === sessionEpochRef.current) {
         const message =
-          err instanceof Error
-            ? err.message
-            : "Unable to load posts from cloud.";
-        setSyncError(`Failed to load posts from cloud: ${message}`);
+          err instanceof Error ? err.message : "ക്ലൗഡിൽ നിന്ന് ലോഡ് ചെയ്യാനായില്ല.";
+        setSyncError(`ക്ലൗഡിൽ നിന്ന് പോസ്റ്റുകൾ ലോഡ് ചെയ്യാൻ കഴിഞ്ഞില്ല: ${message}`);
       }
     } finally {
       isFetchingRef.current = false;
@@ -465,6 +498,7 @@ export function useCloudBlogSync() {
       const activeConflict = conflictRef.current ?? conflict;
       const activeUserId = userIdRef.current;
       const scope = userScopeRef.current;
+      const epoch = sessionEpochRef.current;
 
       if (!activeConflict || !supabase) {
         return;
@@ -474,13 +508,15 @@ export function useCloudBlogSync() {
 
       try {
         if (choice === "cloud") {
-          setPosts((prev) =>
-            sortPostsOldestFirst(
+          setPosts((prev) => {
+            const next = sortPostsOldestFirst(
               prev.map((p) =>
                 p.id === activeConflict.postId ? activeConflict.cloudPost : p,
               ),
-            ),
-          );
+            );
+            postsRef.current = next;
+            return next;
+          });
           try {
             await upsertCachedPost(activeConflict.cloudPost, scope);
           } catch {
@@ -488,7 +524,7 @@ export function useCloudBlogSync() {
           }
         } else {
           if (!activeUserId) {
-            setSyncError("Sign in to force-apply local changes.");
+            setSyncError("ലോക്കൽ മാറ്റം Force Apply ചെയ്യാൻ Sign in ചെയ്യുക.");
             return;
           }
 
@@ -512,7 +548,7 @@ export function useCloudBlogSync() {
 
           if (error) {
             setSyncError(
-              `Failed to apply local changes to cloud: ${error.message}`,
+              `ലോക്കൽ മാറ്റം ക്ലൗഡിൽ അപ്‌ഡേറ്റ് ചെയ്യാൻ കഴിഞ്ഞില്ല: ${error.message}`,
             );
             return;
           }
@@ -521,16 +557,22 @@ export function useCloudBlogSync() {
             ? mapRowToPost(data as PostRow)
             : { ...activeConflict.localPost, updatedAt: nowIso };
 
-          setPosts((prev) =>
-            sortPostsOldestFirst(
+          setPosts((prev) => {
+            const next = sortPostsOldestFirst(
               prev.map((p) => (p.id === activeConflict.postId ? finalPost : p)),
-            ),
-          );
+            );
+            postsRef.current = next;
+            return next;
+          });
           try {
             await upsertCachedPost(finalPost, scope);
           } catch {
             // Ignore cache write errors.
           }
+        }
+
+        if (epoch !== sessionEpochRef.current) {
+          return;
         }
 
         await pruneDuplicateQueueItems(
@@ -543,26 +585,32 @@ export function useCloudBlogSync() {
         await refreshPendingCount(scope);
         void flushSyncQueue(true);
       } catch {
-        setSyncError("Failed to resolve sync conflict.");
+        setSyncError("കോൺഫ്ലിക്റ്റ് പരിഹരിക്കുന്നതിൽ പിശക് സംഭവിച്ചു.");
       }
     },
     [conflict, flushSyncQueue, refreshPendingCount],
   );
 
-  // Clear or isolate local state when switching accounts or signing out.
+  // Advance session epoch and isolate/clear local data when switching accounts or signing out.
   useEffect(() => {
     if (isAuthLoading) {
       return;
     }
 
+    userIdRef.current = userId;
+    userScopeRef.current = userScope;
+
     const prevUserId = previousUserIdRef.current;
     previousUserIdRef.current = userId;
 
     if (prevUserId !== undefined && prevUserId !== userId) {
+      sessionEpochRef.current += 1;
       conflictRef.current = null;
+      postsRef.current = [];
       setConflict(null);
       setSyncError(null);
       setPosts([]);
+      setPendingSyncCount(0);
       setIsLoadingPosts(true);
 
       const previousScope = prevUserId ?? "guest";
@@ -573,7 +621,7 @@ export function useCloudBlogSync() {
     }
 
     void loadPosts();
-  }, [isAuthLoading, loadPosts, userId]);
+  }, [isAuthLoading, loadPosts, userId, userScope]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -592,253 +640,334 @@ export function useCloudBlogSync() {
     };
   }, [loadPosts]);
 
-  const toggleFavorite = async (postId: string) => {
-    const activeUserId = userIdRef.current;
-    const scope = userScopeRef.current;
+  const toggleFavorite = useCallback(
+    async (postId: string) => {
+      const activeUserId = userIdRef.current;
+      const scope = userScopeRef.current;
 
-    if (!activeUserId) {
-      setSyncError("Sign in to update favorites.");
-      return;
-    }
-
-    const targetPost = posts.find((p) => p.id === postId);
-    if (!targetPost) {
-      return;
-    }
-
-    const nextFavorite = !targetPost.isFavorite;
-    const nowIso = new Date().toISOString();
-    const updatedPost: BlogPost = {
-      ...targetPost,
-      isFavorite: nextFavorite,
-      updatedAt: nowIso,
-    };
-
-    setSyncError(null);
-    setPosts((prev) => prev.map((p) => (p.id === postId ? updatedPost : p)));
-    try {
-      await upsertCachedPost(updatedPost, scope);
-    } catch {
-      // Ignore cache write errors.
-    }
-
-    if (!supabase || !navigator.onLine) {
-      await queueOperation("TOGGLE_FAVORITE", postId, nowIso, {
-        isFavorite: nextFavorite,
-      });
-      return;
-    }
-
-    const { error } = await supabase
-      .from("posts")
-      .update({ is_favorite: nextFavorite, updated_at: nowIso })
-      .eq("id", postId)
-      .eq("user_id", activeUserId);
-
-    if (error) {
-      if (isAuthOrOwnershipError(error)) {
-        setSyncError("You are not authorized to update this post.");
+      if (!activeUserId) {
+        setSyncError("Favorites അപ്‌ഡേറ്റ് ചെയ്യാൻ Sign in ചെയ്യുക.");
         return;
       }
-      await queueOperation("TOGGLE_FAVORITE", postId, nowIso, {
+
+      const snapshot = postsRef.current;
+      const targetPost = snapshot.find((p) => p.id === postId);
+      if (!targetPost) {
+        return;
+      }
+
+      const nextFavorite = !targetPost.isFavorite;
+      const nowIso = new Date().toISOString();
+      const updatedPost: BlogPost = {
+        ...targetPost,
         isFavorite: nextFavorite,
-      });
-    }
-  };
+        updatedAt: nowIso,
+      };
 
-  const createPost = async (input: NewBlogPostInput) => {
-    const activeUserId = userIdRef.current;
-    const scope = userScopeRef.current;
+      const optimisticPosts = snapshot.map((p) =>
+        p.id === postId ? updatedPost : p,
+      );
+      postsRef.current = optimisticPosts;
+      setSyncError(null);
+      setPosts(optimisticPosts);
 
-    if (!activeUserId) {
-      setSyncError("Sign in to publish a post.");
-      return;
-    }
+      try {
+        await upsertCachedPost(updatedPost, scope);
+      } catch {
+        // Ignore cache write errors.
+      }
 
-    const nowIso = new Date().toISOString();
-    const newPost: BlogPost = {
-      id: `post-${Date.now()}`,
-      userId: activeUserId,
-      ...input,
-      createdAt: nowIso.slice(0, 10),
-      updatedAt: nowIso,
-      isFavorite: false,
-    };
+      if (!supabase || !navigator.onLine) {
+        await queueOperation("TOGGLE_FAVORITE", postId, nowIso, {
+          isFavorite: nextFavorite,
+        });
+        return;
+      }
 
-    setSyncError(null);
-    setPosts((prev) => sortPostsOldestFirst([...prev, newPost]));
-    try {
-      await upsertCachedPost(newPost, scope);
-    } catch {
-      // Ignore cache write errors.
-    }
+      const { error } = await supabase
+        .from("posts")
+        .update({ is_favorite: nextFavorite, updated_at: nowIso })
+        .eq("id", postId)
+        .eq("user_id", activeUserId);
 
-    if (!supabase || !navigator.onLine) {
-      await queueOperation("CREATE_POST", newPost.id, nowIso, newPost);
-      return;
-    }
+      if (error) {
+        if (isAuthOrOwnershipError(error)) {
+          postsRef.current = snapshot;
+          setPosts(snapshot);
+          try {
+            await upsertCachedPost(targetPost, scope);
+          } catch {
+            // Ignore cache rollback errors.
+          }
+          setSyncError("ഈ പോസ്റ്റ് അപ്‌ഡേറ്റ് ചെയ്യാൻ നിങ്ങൾക്ക് അനുമതിയില്ല.");
+          return;
+        }
+        await queueOperation("TOGGLE_FAVORITE", postId, nowIso, {
+          isFavorite: nextFavorite,
+        });
+      }
+    },
+    [queueOperation],
+  );
 
-    const { data, error } = await supabase
-      .from("posts")
-      .insert({
-        id: newPost.id,
-        user_id: activeUserId,
-        title: newPost.title,
-        excerpt: newPost.excerpt,
-        content: newPost.content,
-        category: newPost.category,
-        author: newPost.author,
-        created_at: newPost.createdAt,
-        updated_at: nowIso,
-        is_favorite: false,
-      })
-      .select(
-        "id, user_id, title, excerpt, content, category, author, created_at, updated_at, is_favorite",
-      )
-      .single();
+  const createPost = useCallback(
+    async (input: NewBlogPostInput) => {
+      const activeUserId = userIdRef.current;
+      const scope = userScopeRef.current;
 
-    if (error) {
-      if (isAuthOrOwnershipError(error)) {
-        setSyncError(
-          "Failed to publish post due to authentication or RLS policy.",
+      if (!activeUserId) {
+        setSyncError("പുതിയ പോസ്റ്റ് പ്രസിദ്ധീകരിക്കാൻ Sign in ചെയ്യുക.");
+        return;
+      }
+
+      const snapshot = postsRef.current;
+      const nowIso = new Date().toISOString();
+      const newPost: BlogPost = {
+        id: `post-${Date.now()}`,
+        userId: activeUserId,
+        ...input,
+        createdAt: nowIso.slice(0, 10),
+        updatedAt: nowIso,
+        isFavorite: false,
+      };
+
+      const optimisticPosts = sortPostsOldestFirst([...snapshot, newPost]);
+      postsRef.current = optimisticPosts;
+      setSyncError(null);
+      setPosts(optimisticPosts);
+
+      try {
+        await upsertCachedPost(newPost, scope);
+      } catch {
+        // Ignore cache write errors.
+      }
+
+      if (!supabase || !navigator.onLine) {
+        await queueOperation("CREATE_POST", newPost.id, nowIso, newPost);
+        return;
+      }
+
+      const { data, error } = await supabase
+        .from("posts")
+        .insert({
+          id: newPost.id,
+          user_id: activeUserId,
+          title: newPost.title,
+          excerpt: newPost.excerpt,
+          content: newPost.content,
+          category: newPost.category,
+          author: newPost.author,
+          created_at: newPost.createdAt,
+          updated_at: nowIso,
+          is_favorite: false,
+        })
+        .select(
+          "id, user_id, title, excerpt, content, category, author, created_at, updated_at, is_favorite",
+        )
+        .single();
+
+      if (error) {
+        if (isAuthOrOwnershipError(error)) {
+          postsRef.current = snapshot;
+          setPosts(snapshot);
+          try {
+            await deleteCachedPost(newPost.id, scope);
+          } catch {
+            // Ignore cache rollback errors.
+          }
+          setSyncError(
+            "Authentication അല്ലെങ്കിൽ RLS നയം കാരണം പോസ്റ്റ് പ്രസിദ്ധീകരിക്കാനായില്ല.",
+          );
+          return;
+        }
+        await queueOperation("CREATE_POST", newPost.id, nowIso, newPost);
+      } else if (data) {
+        const savedPost = mapRowToPost(data as PostRow);
+        const reconciledPosts = sortPostsOldestFirst(
+          postsRef.current.map((p) => (p.id === newPost.id ? savedPost : p)),
+        );
+        postsRef.current = reconciledPosts;
+        setPosts(reconciledPosts);
+        try {
+          await upsertCachedPost(savedPost, scope);
+        } catch {
+          // Ignore cache write errors.
+        }
+      }
+    },
+    [queueOperation],
+  );
+
+  const updatePost = useCallback(
+    async (postId: string, input: NewBlogPostInput) => {
+      const activeUserId = userIdRef.current;
+      const scope = userScopeRef.current;
+
+      if (!activeUserId) {
+        setSyncError("ഈ പോസ്റ്റ് അപ്‌ഡേറ്റ് ചെയ്യാൻ Sign in ചെയ്യുക.");
+        return;
+      }
+
+      const snapshot = postsRef.current;
+      const existing = snapshot.find((p) => p.id === postId);
+      const nowIso = new Date().toISOString();
+      const baseUpdatedAt = existing?.updatedAt;
+
+      const mergedPost: BlogPost = existing
+        ? {
+            ...existing,
+            ...input,
+            userId: existing.userId ?? activeUserId,
+            updatedAt: nowIso,
+          }
+        : {
+            id: postId,
+            userId: activeUserId,
+            ...input,
+            createdAt: nowIso.slice(0, 10),
+            updatedAt: nowIso,
+            isFavorite: false,
+          };
+
+      const optimisticPosts = snapshot.map((p) =>
+        p.id === postId ? mergedPost : p,
+      );
+      postsRef.current = optimisticPosts;
+      setSyncError(null);
+      setPosts(optimisticPosts);
+
+      try {
+        await upsertCachedPost(mergedPost, scope);
+      } catch {
+        // Ignore cache write errors.
+      }
+
+      if (!supabase || !navigator.onLine) {
+        await queueOperation(
+          "UPDATE_POST",
+          postId,
+          nowIso,
+          input,
+          baseUpdatedAt,
         );
         return;
       }
-      await queueOperation("CREATE_POST", newPost.id, nowIso, newPost);
-    } else if (data) {
-      const savedPost = mapRowToPost(data as PostRow);
-      setPosts((prev) =>
-        sortPostsOldestFirst(
-          prev.map((p) => (p.id === newPost.id ? savedPost : p)),
-        ),
-      );
-      try {
-        await upsertCachedPost(savedPost, scope);
-      } catch {
-        // Ignore cache write errors.
-      }
-    }
-  };
 
-  const updatePost = async (postId: string, input: NewBlogPostInput) => {
-    const activeUserId = userIdRef.current;
-    const scope = userScopeRef.current;
+      const { data, error } = await supabase
+        .from("posts")
+        .update({
+          title: input.title,
+          excerpt: input.excerpt,
+          content: input.content,
+          category: input.category,
+          author: input.author,
+          updated_at: nowIso,
+        })
+        .eq("id", postId)
+        .eq("user_id", activeUserId)
+        .select(
+          "id, user_id, title, excerpt, content, category, author, created_at, updated_at, is_favorite",
+        )
+        .single();
 
-    if (!activeUserId) {
-      setSyncError("Sign in to update this post.");
-      return;
-    }
-
-    const existing = posts.find((p) => p.id === postId);
-    const nowIso = new Date().toISOString();
-    const baseUpdatedAt = existing?.updatedAt;
-
-    const mergedPost: BlogPost = existing
-      ? {
-          ...existing,
-          ...input,
-          userId: existing.userId ?? activeUserId,
-          updatedAt: nowIso,
+      if (error) {
+        if (isAuthOrOwnershipError(error)) {
+          postsRef.current = snapshot;
+          setPosts(snapshot);
+          if (existing) {
+            try {
+              await upsertCachedPost(existing, scope);
+            } catch {
+              // Ignore cache rollback errors.
+            }
+          }
+          setSyncError("ഈ പോസ്റ്റ് അപ്‌ഡേറ്റ് ചെയ്യാൻ നിങ്ങൾക്ക് അനുമതിയില്ല.");
+          return;
         }
-      : {
-          id: postId,
-          userId: activeUserId,
-          ...input,
-          createdAt: nowIso.slice(0, 10),
-          updatedAt: nowIso,
-          isFavorite: false,
-        };
+        await queueOperation(
+          "UPDATE_POST",
+          postId,
+          nowIso,
+          input,
+          baseUpdatedAt,
+        );
+      } else if (data) {
+        const savedPost = mapRowToPost(data as PostRow);
+        const reconciledPosts = postsRef.current.map((p) =>
+          p.id === postId ? savedPost : p,
+        );
+        postsRef.current = reconciledPosts;
+        setPosts(reconciledPosts);
+        try {
+          await upsertCachedPost(savedPost, scope);
+        } catch {
+          // Ignore cache write errors.
+        }
+      }
+    },
+    [queueOperation],
+  );
 
-    setSyncError(null);
-    setPosts((prev) => prev.map((p) => (p.id === postId ? mergedPost : p)));
-    try {
-      await upsertCachedPost(mergedPost, scope);
-    } catch {
-      // Ignore cache write errors.
-    }
+  const deletePost = useCallback(
+    async (postId: string) => {
+      const activeUserId = userIdRef.current;
+      const scope = userScopeRef.current;
 
-    if (!supabase || !navigator.onLine) {
-      await queueOperation("UPDATE_POST", postId, nowIso, input, baseUpdatedAt);
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from("posts")
-      .update({
-        title: input.title,
-        excerpt: input.excerpt,
-        content: input.content,
-        category: input.category,
-        author: input.author,
-        updated_at: nowIso,
-      })
-      .eq("id", postId)
-      .eq("user_id", activeUserId)
-      .select(
-        "id, user_id, title, excerpt, content, category, author, created_at, updated_at, is_favorite",
-      )
-      .single();
-
-    if (error) {
-      if (isAuthOrOwnershipError(error)) {
-        setSyncError("You are not authorized to update this post.");
+      if (!activeUserId) {
+        setSyncError("ഈ പോസ്റ്റ് ഡിലീറ്റ് ചെയ്യാൻ Sign in ചെയ്യുക.");
         return;
       }
-      await queueOperation("UPDATE_POST", postId, nowIso, input, baseUpdatedAt);
-    } else if (data) {
-      const savedPost = mapRowToPost(data as PostRow);
-      setPosts((prev) => prev.map((p) => (p.id === postId ? savedPost : p)));
+
+      const snapshot = postsRef.current;
+      const targetPost = snapshot.find((p) => p.id === postId);
+      const nowIso = new Date().toISOString();
+
+      const optimisticPosts = snapshot.filter((p) => p.id !== postId);
+      postsRef.current = optimisticPosts;
+      setSyncError(null);
+      setPosts(optimisticPosts);
+
+      if (conflictRef.current?.postId === postId) {
+        conflictRef.current = null;
+        setConflict(null);
+      }
+
       try {
-        await upsertCachedPost(savedPost, scope);
+        await deleteCachedPost(postId, scope);
       } catch {
-        // Ignore cache write errors.
+        // Ignore cache delete errors.
       }
-    }
-  };
 
-  const deletePost = async (postId: string) => {
-    const activeUserId = userIdRef.current;
-    const scope = userScopeRef.current;
-
-    if (!activeUserId) {
-      setSyncError("Sign in to delete this post.");
-      return;
-    }
-
-    const nowIso = new Date().toISOString();
-    setSyncError(null);
-    setPosts((prev) => prev.filter((p) => p.id !== postId));
-
-    if (conflictRef.current?.postId === postId) {
-      conflictRef.current = null;
-      setConflict(null);
-    }
-
-    try {
-      await deleteCachedPost(postId, scope);
-    } catch {
-      // Ignore cache delete errors.
-    }
-
-    if (!supabase || !navigator.onLine) {
-      await queueOperation("DELETE_POST", postId, nowIso);
-      return;
-    }
-
-    const { error } = await supabase
-      .from("posts")
-      .delete()
-      .eq("id", postId)
-      .eq("user_id", activeUserId);
-
-    if (error) {
-      if (isAuthOrOwnershipError(error)) {
-        setSyncError("You are not authorized to delete this post.");
+      if (!supabase || !navigator.onLine) {
+        await queueOperation("DELETE_POST", postId, nowIso);
         return;
       }
-      await queueOperation("DELETE_POST", postId, nowIso);
-    }
-  };
+
+      const { error } = await supabase
+        .from("posts")
+        .delete()
+        .eq("id", postId)
+        .eq("user_id", activeUserId);
+
+      if (error) {
+        if (isAuthOrOwnershipError(error)) {
+          postsRef.current = snapshot;
+          setPosts(snapshot);
+          if (targetPost) {
+            try {
+              await upsertCachedPost(targetPost, scope);
+            } catch {
+              // Ignore cache rollback errors.
+            }
+          }
+          setSyncError("ഈ പോസ്റ്റ് ഡിലീറ്റ് ചെയ്യാൻ നിങ്ങൾക്ക് അനുമതിയില്ല.");
+          return;
+        }
+        await queueOperation("DELETE_POST", postId, nowIso);
+      }
+    },
+    [queueOperation],
+  );
 
   return {
     posts,

@@ -4,7 +4,7 @@ export type BlogCategory = "Tech" | "PWA" | "Notes" | "Life";
 
 export interface BlogPost {
   id: string;
-  // Optional for backward compatibility with legacy cached rows before ownership tracking.
+  // Optional to preserve compatibility with cached records created before ownership tracking.
   userId?: string;
   title: string;
   excerpt: string;
@@ -32,6 +32,7 @@ export interface SyncQueueItem {
   id: string;
   type: SyncActionType;
   postId: string;
+  // Scopes queued mutations to the originating user to prevent cross-account replay.
   userId?: string;
   baseUpdatedAt?: string;
   clientUpdatedAt: string;

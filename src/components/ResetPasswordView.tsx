@@ -14,6 +14,10 @@ export function ResetPasswordView({ onBackToHome }: ResetPasswordViewProps) {
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (isSubmitting) {
+      return;
+    }
+
     setErrorMessage(null);
     setSuccessMessage(null);
 
@@ -24,7 +28,7 @@ export function ResetPasswordView({ onBackToHome }: ResetPasswordViewProps) {
       return;
     }
 
-    if (password.length < 8) {
+    if (password.trim().length < 8) {
       setErrorMessage("പാസ്സ്‌വേർഡിന് കുറഞ്ഞത് 8 അക്ഷരങ്ങൾ എങ്കിലും വേണം.");
       return;
     }
@@ -37,13 +41,23 @@ export function ResetPasswordView({ onBackToHome }: ResetPasswordViewProps) {
     setIsSubmitting(true);
 
     try {
+      // Confirm an active recovery session exists before calling updateUser.
+      const { data: sessionData, error: sessionError } =
+        await supabase.auth.getSession();
+      if (sessionError || !sessionData.session) {
+        setErrorMessage(
+          "റിക്കവറി സെഷൻ കാലഹരണപ്പെട്ടു അല്ലെങ്കിൽ ലഭ്യമല്ല. പുതിയ റീസെറ്റ് ലിങ്ക് ആവശ്യപ്പെടുക.",
+        );
+        return;
+      }
+
       const { error } = await supabase.auth.updateUser({ password });
       if (error) {
         setErrorMessage(error.message);
         return;
       }
 
-      // Clean up the recovery path from the address bar after a successful update.
+      // Clean up recovery query/hash parameters from the address bar after updating.
       window.history.replaceState({}, "", "/");
       setSuccessMessage(
         "പാസ്സ്‌വേർഡ് വിജയകരമായി അപ്‌ഡേറ്റ് ചെയ്തു. ഇനി പുതിയ പാസ്സ്‌വേർഡ് ഉപയോഗിച്ച് സൈൻ ഇൻ ചെയ്യാം.",
@@ -79,14 +93,27 @@ export function ResetPasswordView({ onBackToHome }: ResetPasswordViewProps) {
         </div>
 
         {errorMessage && (
-          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700">
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700"
+          >
             {errorMessage}
           </div>
         )}
 
         {successMessage && (
-          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
-            {successMessage}
+          <div
+            role="status"
+            className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800"
+          >
+            <p>{successMessage}</p>
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="mt-2 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+            >
+              Home-ലേക്ക് മടങ്ങുക
+            </button>
           </div>
         )}
 
